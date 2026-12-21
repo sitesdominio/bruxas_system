@@ -179,3 +179,25 @@ button, input, select { font:inherit; } button { cursor:pointer; } .site-shell {
 .pm-buttons{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}.pm-buttons button{width:auto}
 @media(max-width:800px){.pm-head{display:none}.pm-row{grid-template-columns:1fr 1fr;row-gap:8px}.pm-name{grid-column:1/-1}.pm-actions{grid-column:1/-1}.pm-two{grid-template-columns:1fr}}
 .management-grid{grid-template-columns:1fr}
+
+
+/* ===== Autenticação: campos, mensagens e contraste (modal claro x card escuro) ===== */
+.password-field{position:relative;display:flex;align-items:center}
+.password-field input{width:100%;padding-right:48px}
+.password-toggle{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;background:none;border:0;color:#735782;cursor:pointer;border-radius:10px}
+.password-toggle svg{width:18px;height:18px}
+.password-toggle:focus-visible,.auth-modal input:focus-visible,.auth-modal .text-button:focus-visible{outline:2px solid #735782;outline-offset:2px}
+.field-error{color:#8d263f;font:12px/1.4 Arial}
+.auth-modal input[aria-invalid="true"]{border-color:#8d263f}
+.auth-modal .form-error{margin:8px 0}
+.auth-modal .auth-success{color:#1f6b3f;font:13px/1.5 Arial;margin:8px 0}
+.auth-page-card .form-error,.auth-page-card .field-error{color:#ffb3c4}
+.auth-page-card .password-toggle{color:var(--mist)}
+.auth-page-card .password-field input{padding-right:48px}
+.auth-page-card input[aria-invalid="true"]{border-color:#ffb3c4}
+.auth-page-card .auth-actions{display:flex;flex-direction:column;gap:10px;margin-top:20px}
+.profile-link-item{padding:18px 0;border-bottom:1px solid #d7cbd9;display:flex;align-items:center;gap:12px;text-align:left;color:var(--ink);text-decoration:none}
+.profile-link-item svg:first-child{color:#806090}
+.profile-link-item svg:last-child{margin-left:auto;width:15px;color:#806090}
+.profile-modal .primary-button{margin-top:22px}
+@media(max-width:800px){.auth-modal input,.auth-page-card input{font-size:16px}.auth-modal .text-button{min-height:44px}.auth-modal{margin:12px}}

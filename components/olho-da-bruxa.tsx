@@ -3,7 +3,12 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { readAuthParams } from '@/lib/auth/url-params'
+import { AuthModal, type AuthMode } from './auth/auth-modal'
+import { ProfileModal } from './auth/profile-modal'
+import { useAuthUser } from './auth/use-auth-user'
 import { StarrySky } from './starry-sky'
 import { CalendarDays, ChevronRight, Menu, MessageCircle, Minus, Package, Plus, Search, ShoppingBag, Sparkles, Star, UserRound, X } from 'lucide-react'
 
@@ -77,12 +82,9 @@ export function OlhoDaBruxa({ catalogOnly = false }: { catalogOnly?: boolean }) 
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedDate, setSelectedDate] = useState('24')
   const [notice, setNotice] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [fullName, setFullName] = useState('')
-  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'forgot'>('login')
-  const [authError, setAuthError] = useState('')
-  const [authLoading, setAuthLoading] = useState(false)
+  const router = useRouter()
+  const { user } = useAuthUser()
+  const [authInit, setAuthInit] = useState<{ mode: AuthMode; notice: string; error: string; next: string }>({ mode: 'login', notice: '', error: '', next: '' })
 
   const cartItems = useMemo(() => products.filter((product) => cart.includes(product.id)), [cart, products])
   const visibleProducts = useMemo(() => products.filter((product) => `${product.name} ${product.description}`.toLowerCase().includes(searchTerm.trim().toLowerCase())), [searchTerm, products])
@@ -100,54 +102,52 @@ export function OlhoDaBruxa({ catalogOnly = false }: { catalogOnly?: boolean }) 
   }
 
   async function book(service: string) {
-    const response = await fetch('/api/reservations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serviceName: service, customerName: 'Cliente da conta', customerPhone: 'A confirmar', scheduledAt: `2026-10-${selectedDate}T14:00:00-03:00` }) })
-    const result = await response.json()
-    setNotice(response.ok ? `${service} reservado com sucesso.` : result.error || 'Não foi possível reservar.')
-    setTimeout(() => setNotice(''), 3500)
+    const response = await fetch('/api/reservations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serviceName: service, customerName: user?.name ?? 'Cliente da conta', customerPhone: 'A confirmar', scheduledAt: `2026-10-${selectedDate}T14:00:00-03:00` }) })
+    const result = await response.json().catch(() => ({}))
+    if (response.status === 401) openAccount()
+    showNotice(response.ok ? `${service} reservado com sucesso.` : result.error || 'Não foi possível reservar.')
   }
 
-  async function signIn() {
-    setAuthError('')
-    setAuthLoading(true)
-    const supabase = createClient()
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    setAuthLoading(false)
-    if (error) return setAuthError('Email ou senha inválidos.')
+  function showNotice(message: string, ms = 3500) {
+    setNotice(message)
+    setTimeout(() => setNotice(''), ms)
+  }
+
+  function openAccount() {
+    setMobileMenu(false)
+    if (user) return setShowProfile(true)
+    setAuthInit({ mode: 'login', notice: '', error: '', next: '' })
+    setShowLogin(true)
+  }
+
+  // Avisos vindos do callback de e-mail e da guarda de /gestao (?auth_error=..., ?auth=confirmado).
+  useEffect(() => {
+    const params = readAuthParams(window.location.search)
+    if (!params) return
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    if (params.toast) showNotice(params.toast)
+    if (params.mode) {
+      setAuthInit({ mode: params.mode, notice: params.notice ?? '', error: params.error ?? '', next: params.next ?? '' })
+      setShowLogin(true)
+    }
+  }, [])
+
+  function closeLogin() {
     setShowLogin(false)
+    setAuthInit({ mode: 'login', notice: '', error: '', next: '' })
+  }
+
+  function onAuthenticated() {
+    const next = authInit.next
+    closeLogin()
+    if (next) return router.push(next)
     setShowProfile(true)
   }
 
-  async function signUp() {
-    setAuthError('')
-    setAuthLoading(true)
-    const supabase = createClient()
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL ?? `${window.location.origin}/auth/callback`,
-        data: { full_name: fullName },
-      },
-    })
-    setAuthLoading(false)
-    if (error) return setAuthError(error.message.includes('already') ? 'Não foi possível criar esta conta.' : 'Verifique os dados e tente novamente.')
-    setAuthError('Conta criada. Verifique seu email para confirmar o acesso.')
-  }
-
-  async function requestPasswordReset() {
-    setAuthError('')
-    setAuthLoading(true)
-    const supabase = createClient()
-    await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth/callback?next=/redefinir-senha`,
-    })
-    setAuthLoading(false)
-    setAuthError('Se este email estiver cadastrado, enviaremos as instruções de recuperação.')
-  }
-
-  function switchAuthMode(mode: 'login' | 'signup' | 'forgot') {
-    setAuthMode(mode)
-    setAuthError('')
+  function onSignedOut() {
+    setShowProfile(false)
+    showNotice('Você saiu da sua conta.')
+    router.refresh()
   }
 
   return (
@@ -161,10 +161,10 @@ export function OlhoDaBruxa({ catalogOnly = false }: { catalogOnly?: boolean }) 
           <Link className={!catalogOnly ? 'active' : ''} href="/">Início</Link>
           <Link className={catalogOnly ? 'active' : ''} href="/banhos">Banhos</Link>
           <Link href="/#agenda" onClick={() => setMobileMenu(false)}>Agendar</Link>
-          <button className="nav-account" onClick={() => { setShowLogin(true); setMobileMenu(false) }}>Minha conta</button>
+          <button className="nav-account" onClick={openAccount}>Minha conta</button>
         </nav>
         <label className="product-search"><Search aria-hidden="true" /><input type="search" aria-label="Buscar produtos" placeholder="Buscar produtos" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} />{searchTerm && <button type="button" aria-label="Limpar busca" onClick={() => setSearchTerm('')}><X /></button>}</label>
-        <div className="header-actions"><button aria-label="Minha conta" onClick={() => setShowLogin(true)}><UserRound /></button><button className="cart-button" aria-label="Abrir carrinho" onClick={() => setShowCart(true)}><ShoppingBag /><span>{cart.length}</span></button></div>
+        <div className="header-actions"><button aria-label="Minha conta" onClick={openAccount}><UserRound /></button><button className="cart-button" aria-label="Abrir carrinho" onClick={() => setShowCart(true)}><ShoppingBag /><span>{cart.length}</span></button></div>
       </header>
 
       {!catalogOnly && <section className="hero" id="inicio">
@@ -176,16 +176,16 @@ export function OlhoDaBruxa({ catalogOnly = false }: { catalogOnly?: boolean }) 
 
       {!catalogOnly && <section className="intro-section" id="rituais"><div><p className="section-kicker">A casa</p><h2>Entre, a noite<br /><em>é sua.</em></h2></div><p className="intro-copy">Na Olho da Bruxa, cada mistura é preparada com intenção. Escolha um banho, marque um encontro ou simplesmente respire. O seu tempo também é sagrado.</p></section>}
 
-      {!catalogOnly && <section className="appointment-section" id="agenda"><div className="appointment-copy"><p className="section-kicker">Atendimentos individuais</p><h2>Seu ritual<br /><em>começa aqui.</em></h2><p>Escolha um serviço e encontre um horário que respeite o seu momento. Um atendimento por vez, com presença inteira.</p><button className="primary-button" onClick={() => setShowLogin(true)}>Entrar para agendar <CalendarDays /></button></div><div className="booking-card"><div className="booking-top"><div><p className="mini-label">Outubro 2026</p><h3>Escolha um dia</h3></div><CalendarDays /></div><div className="dates">{['22','23','24','25','26'].map((date, i) => <button key={date} className={selectedDate === date ? 'selected' : ''} onClick={() => setSelectedDate(date)}><small>{['QUI','SEX','SÁB','DOM','SEG'][i]}</small><b>{date}</b></button>)}</div><div className="service-list">{services.map((service) => <button key={service.name} className="service-row" onClick={() => book(service.name)}><span><b>{service.name}</b><small>{service.detail} · {service.time}</small></span><strong>{service.price}</strong><ChevronRight /></button>)}</div></div></section>}
+      {!catalogOnly && <section className="appointment-section" id="agenda"><div className="appointment-copy"><p className="section-kicker">Atendimentos individuais</p><h2>Seu ritual<br /><em>começa aqui.</em></h2><p>Escolha um serviço e encontre um horário que respeite o seu momento. Um atendimento por vez, com presença inteira.</p><button className="primary-button" onClick={openAccount}>Entrar para agendar <CalendarDays /></button></div><div className="booking-card"><div className="booking-top"><div><p className="mini-label">Outubro 2026</p><h3>Escolha um dia</h3></div><CalendarDays /></div><div className="dates">{['22','23','24','25','26'].map((date, i) => <button key={date} className={selectedDate === date ? 'selected' : ''} onClick={() => setSelectedDate(date)}><small>{['QUI','SEX','SÁB','DOM','SEG'][i]}</small><b>{date}</b></button>)}</div><div className="service-list">{services.map((service) => <button key={service.name} className="service-row" onClick={() => book(service.name)}><span><b>{service.name}</b><small>{service.detail} · {service.time}</small></span><strong>{service.price}</strong><ChevronRight /></button>)}</div></div></section>}
 
       <footer className="site-footer"><div className="footer-symbols" aria-label="Símbolos astrológicos e alquímicos" aria-hidden="true"><span>☽</span><span>✦</span><span>☿</span><span>♄</span><span>♃</span><span>♀</span><span>♂</span></div><div className="brand footer-brand"><Image className="brand-logo footer-logo" src="/logo-anubis-olho.png" alt="Olho da Bruxa" width={122} height={58} /><span className="sr-only">Olho da Bruxa</span></div><p>O que está em cima é como o que está embaixo.</p><div className="footer-links"><a href="https://instagram.com" target="_blank" rel="noreferrer"><Star /> Instagram</a><a href="https://wa.me/5511999999999" target="_blank" rel="noreferrer"><MessageCircle /> WhatsApp</a><Link href="/gestao"><Sparkles /> Gestão</Link></div></footer>
 
       <a className="whatsapp" href="https://wa.me/5511999999999" target="_blank" rel="noreferrer" aria-label="Falar pelo WhatsApp"><MessageCircle /></a>
       {notice && <div className="toast"><Sparkles /> {notice}</div>}
 
-      {showCart && <div className="overlay" onClick={() => setShowCart(false)}><aside className="side-panel" onClick={(event) => event.stopPropagation()}><button className="close-panel" onClick={() => setShowCart(false)}><X /></button><p className="section-kicker">Seu círculo</p><h2>Meu carrinho</h2>{cartItems.length ? <>{cartItems.map((item) => <div className="cart-item" key={item.id}><div><b>{item.name}</b><small>1 unidade</small></div><strong>R$ {item.price.toFixed(2).replace('.', ',')}</strong><button onClick={() => setCart(cart.filter((id) => id !== item.id))}><Minus /></button></div>)}<div className="cart-total"><span>Total dos produtos</span><strong>R$ {total.toFixed(2).replace('.', ',')}</strong></div><label className="delivery-label">Entrega ou retirada<select><option>Retirar no local — grátis</option><option>Calcular entrega pelo CEP</option></select></label><button className="primary-button full" onClick={() => setShowLogin(true)}>Finalizar compra <ChevronRight /></button><p className="secure-note">Você será direcionado ao Checkout Pro do Mercado Pago.</p></> : <div className="empty-cart"><ShoppingBag /><p>Seu círculo ainda está vazio.</p><button className="outline-button" onClick={() => { setShowCart(false); go('banhos') }}>Ver banhos</button></div>}</aside></div>}
-      {showLogin && <div className="overlay" onClick={() => setShowLogin(false)}><div className="auth-modal" onClick={(event) => event.stopPropagation()}><button className="close-panel" onClick={() => setShowLogin(false)}><X /></button><p className="section-kicker">Acesso reservado</p><h2>{authMode === 'login' ? 'Bem-vinda de volta.' : authMode === 'signup' ? 'Crie seu círculo.' : 'Recupere seu acesso.'}</h2><p>{authMode === 'login' ? 'Entre na sua conta para acompanhar pedidos e agendar seus rituais.' : authMode === 'signup' ? 'Cadastre-se para acompanhar reservas, pedidos e novidades.' : 'Informe seu email e enviaremos um link seguro de recuperação, caso ele esteja cadastrado.'}</p>{authMode === 'signup' && <label>Nome completo<input type="text" placeholder="Seu nome" value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>}<label>Email<input type="email" placeholder="seu@email.com" value={email} onChange={(event) => setEmail(event.target.value)} /></label>{authMode !== 'forgot' && <label>Senha<input type="password" placeholder="••••••••" value={password} onChange={(event) => setPassword(event.target.value)} /></label>}{authError && <p className="form-error" role="alert">{authError}</p>}{authMode === 'login' ? <button className="primary-button full" onClick={signIn} disabled={authLoading}>Entrar <ChevronRight /></button> : authMode === 'signup' ? <button className="primary-button full" onClick={signUp} disabled={authLoading}>Criar conta <ChevronRight /></button> : <button className="primary-button full" onClick={requestPasswordReset} disabled={authLoading}>Enviar recuperação <ChevronRight /></button>}{authMode !== 'login' && <button className="text-button centered" onClick={() => switchAuthMode('login')}>Voltar para entrar</button>}{authMode === 'login' && <><button className="text-button centered" onClick={() => switchAuthMode('signup')}>Criar uma conta</button><button className="text-button centered" onClick={() => switchAuthMode('forgot')}>Esqueci minha senha</button></>}</div></div>}
-      {showProfile && <div className="overlay" onClick={() => setShowProfile(false)}><div className="auth-modal profile-modal" onClick={(event) => event.stopPropagation()}><button className="close-panel" onClick={() => setShowProfile(false)}><X /></button><div className="profile-avatar">M</div><p className="section-kicker">Meu perfil</p><h2>Olá, Marina.</h2><div className="profile-links"><button><Package /> Minhas compras <ChevronRight /></button><button><CalendarDays /> Meus agendamentos <ChevronRight /></button><button><UserRound /> Dados pessoais <ChevronRight /></button></div></div></div>}
+      {showCart && <div className="overlay" onClick={() => setShowCart(false)}><aside className="side-panel" onClick={(event) => event.stopPropagation()}><button className="close-panel" onClick={() => setShowCart(false)}><X /></button><p className="section-kicker">Seu círculo</p><h2>Meu carrinho</h2>{cartItems.length ? <>{cartItems.map((item) => <div className="cart-item" key={item.id}><div><b>{item.name}</b><small>1 unidade</small></div><strong>R$ {item.price.toFixed(2).replace('.', ',')}</strong><button onClick={() => setCart(cart.filter((id) => id !== item.id))}><Minus /></button></div>)}<div className="cart-total"><span>Total dos produtos</span><strong>R$ {total.toFixed(2).replace('.', ',')}</strong></div><label className="delivery-label">Entrega ou retirada<select><option>Retirar no local — grátis</option><option>Calcular entrega pelo CEP</option></select></label><button className="primary-button full" onClick={openAccount}>Finalizar compra <ChevronRight /></button><p className="secure-note">Você será direcionado ao Checkout Pro do Mercado Pago.</p></> : <div className="empty-cart"><ShoppingBag /><p>Seu círculo ainda está vazio.</p><button className="outline-button" onClick={() => { setShowCart(false); go('banhos') }}>Ver banhos</button></div>}</aside></div>}
+      {showLogin && <AuthModal key={authInit.mode + authInit.next} initialMode={authInit.mode} initialNotice={authInit.notice} initialError={authInit.error} onClose={closeLogin} onAuthenticated={onAuthenticated} />}
+      {showProfile && user && <ProfileModal user={user} onClose={() => setShowProfile(false)} onSignedOut={onSignedOut} />}
     </main>
   )
 }

@@ -24,12 +24,16 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get('token_hash')
   const typeParam = searchParams.get('type')
   const type = EMAIL_OTP_TYPES.find((value) => value === typeParam)
-  const next = safeNextPath(searchParams.get('next'), type === 'recovery' ? '/redefinir-senha' : '/')
+  // Sem `next`, o destino é a home com o aviso de e-mail confirmado (recuperação vai para a nova senha).
+  const next = safeNextPath(searchParams.get('next'), type === 'recovery' ? '/redefinir-senha' : '/?auth=confirmado')
 
-  const failure = () => NextResponse.redirect(new URL('/?auth_error=link_invalido', origin))
+  const failure = (expired = false) =>
+    NextResponse.redirect(new URL(`/?auth_error=${expired ? 'link_expirado' : 'link_invalido'}`, origin))
 
   // O Supabase devolve ?error=... quando o link expirou ou já foi usado.
-  if (searchParams.get('error') || searchParams.get('error_code')) return failure()
+  if (searchParams.get('error') || searchParams.get('error_code')) {
+    return failure(searchParams.get('error_code') === 'otp_expired')
+  }
   if (!code && !(tokenHash && type)) return failure()
 
   const { url, key } = getSupabaseEnv()
@@ -52,7 +56,7 @@ export async function GET(request: NextRequest) {
     ? await supabase.auth.exchangeCodeForSession(code)
     : await supabase.auth.verifyOtp({ type: type as EmailOtpType, token_hash: tokenHash as string })
 
-  if (error) return failure()
+  if (error) return failure(error.code === 'otp_expired')
 
   const response = NextResponse.redirect(new URL(next, origin))
   pendingCookies.forEach(({ name, value, options }) => response.cookies.set(name, value, options))

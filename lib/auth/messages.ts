@@ -21,11 +21,20 @@ const EXPIRED_SESSION = 'Seu link expirou ou já foi usado. Solicite um novo lin
 const RATE_LIMIT_CODES = ['over_email_send_rate_limit', 'over_request_rate_limit', 'over_sms_send_rate_limit']
 const EXPIRED_SESSION_CODES = ['session_not_found', 'session_expired', 'refresh_token_not_found', 'otp_expired']
 
+/** Erros que não dizem nada sobre a conta (limite de envio, falha de rede): podem ser mostrados como estão. */
+export function isTransientError(error: AuthErrorLike): boolean {
+  if (!error) return false
+  const code = error.code ?? ''
+  return error.status === 429 || RATE_LIMIT_CODES.includes(code) || (!code && !error.status)
+}
+
 export function authErrorMessage(error: AuthErrorLike, context: AuthContext): string {
   if (!error) return GENERIC
   const code = error.code ?? ''
   if (error.status === 429 || RATE_LIMIT_CODES.includes(code)) return RATE_LIMIT
   if (!code && !error.status) return NETWORK
+  if (code === 'email_address_invalid') return 'Informe um e-mail válido.'
+  if (code === 'signup_disabled') return 'Novos cadastros estão indisponíveis no momento.'
 
   if (code === 'weak_password') return 'Escolha uma senha mais forte (mínimo de 8 caracteres).'
   if (code === 'same_password') return 'A nova senha precisa ser diferente da senha atual.'
