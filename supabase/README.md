@@ -59,9 +59,27 @@ insert into public.user_roles (user_id, role) values ('<UUID-DA-CONTA>', 'admin'
 | `NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL` | **Somente Development** | Não definir em Preview/Production |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Não usar nesta etapa** | Nunca com prefixo `NEXT_PUBLIC_`; só em código de servidor, se um dia for necessário |
 
+## Autenticação: estado verificado e ajustes necessários (2026-12-21)
+
+**Verificado no projeto `supabase-gray-dog`** (somente leitura + contas fictícias, depois removidas):
+- RLS ativo em `profiles`, `services`, `reservations`, `user_roles` e `products`; políticas iguais às das migrations.
+- O efeito da `20261109` está aplicado, mas o histórico de migrations do Supabase lista só `create_reservations_and_profiles` e `products_inventory`. Se for preciso registrar, faça-o com uma migration nova e idempotente (não reaplique a `20261109` às cegas).
+- Confirmação de e-mail está **ligada** (cadastro repetido devolve usuário sem identidades e sem sessão).
+- Os códigos de erro reais (`invalid_credentials`, `same_password`, `weak_password`) correspondem aos tratados em `lib/auth/messages.ts`.
+
+**Precisa ser feito/conferido no painel (Authentication)** — não foi possível ler nem alterar por MCP:
+1. **URL Configuration**: Site URL do domínio definitivo; Redirect URLs com `https://<dominio>/**`, `http://localhost:3000/**` e o curinga dos previews da Vercel (`https://*-<slug-da-conta>.vercel.app/**`). Sem isso o link do e-mail cai no Site URL.
+2. **Email Templates** (confirmação e recuperação) no formato `token_hash`, em português, para o link funcionar mesmo aberto em outro navegador:
+   - Confirmação: `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=signup`
+   - Recuperação: `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=/redefinir-senha`
+   Com o modelo padrão (`{{ .ConfirmationURL }}`, fluxo PKCE) o link só funciona no mesmo navegador que pediu o e-mail.
+3. **Senhas**: tamanho mínimo 8 (o app valida de 8 a 72). Proteção contra senhas vazadas exige plano Pro (não ativada, para não gerar custo).
+4. **SMTP próprio** antes de enviar a clientes reais (o padrão tem limite baixo de e-mails por hora).
+
+**Contas de teste**: nunca use as contas reais. Para validar com o banco real, crie contas fictícias (domínio `@invalid.test`), dê papel apenas à conta de equipe com `insert into public.user_roles ...` e apague tudo ao final (`delete from public.user_roles ...; delete from auth.users where email like '%@invalid.test';`).
+
 ## Testes de RLS (local, sem conectar ao Supabase)
 
 `node supabase/tests/rls-pglite.mjs` executa as migrations em um Postgres local
 (PGlite) com os papéis do Supabase emulados e verifica o isolamento entre
-usuários. Requer `pnpm add -D @electric-sql/pglite` (não incluído no
-`package.json`). É uma emulação: repita a validação em um projeto Supabase real.
+usuários. Requer `@electric-sql/pglite` (já está nas devDependencies). É uma emulação: repita a validação em um projeto Supabase real.
